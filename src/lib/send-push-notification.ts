@@ -16,6 +16,7 @@ export async function sendPushNotification(
       where: { userId },
     });
 
+    
   const results = await Promise.allSettled(
     subscriptions.map(async (subscription) => {
       try {

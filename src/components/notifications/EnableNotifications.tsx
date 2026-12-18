@@ -1,95 +1,163 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { Bell, BellRing, Loader2 } from "lucide-react";
+import {
+  checkPushAndDbStatus,
+  isPushSupported,
+  registerPushInDb,
+} from "@/lib/push-client";
 
-function urlBase64ToUint8Array(base64String: string) {
-  const padding = "=".repeat((4 - (base64String.length % 4)) % 4);
+type PushState = "unknown" | "off" | "on" | "denied" | "unsupported";
 
-  const base64 = (base64String + padding).replace(/-/g, "+").replace(/_/g, "/");
+type EnableNotificationsProps = {
+  variant?: string;
+};
 
-  const rawData = window.atob(base64);
+export default function EnableNotifications(_props?: EnableNotificationsProps) {
+  const [pushState, setPushState] = useState<PushState>("unknown");
+  const [working, setWorking] = useState(false);
 
-  const output = new Uint8Array(rawData.length);
+  // Sync push status on mount and when changed
+  useEffect(() => {
+    let cancelled = false;
 
-  for (let i = 0; i < rawData.length; i++) {
-    output[i] = rawData.charCodeAt(i);
-  }
+    async function syncStatus() {
+      if (!isPushSupported()) {
+        if (!cancelled) setPushState("unsupported");
+        return;
+      }
 
-  return output;
-}
+      const status = await checkPushAndDbStatus();
+      if (cancelled) return;
 
-export default function EnableNotifications() {
-  const [loading, setLoading] = useState(false);
+      if (!status.supported) {
+        setPushState("unsupported");
+      } else if (status.permission === "denied") {
+        setPushState("denied");
+      } else if (status.isLocalSubscribed) {
+        setPushState("on");
+      } else {
+        setPushState("off");
+      }
+    }
 
-  async function handleEnableNotifications() {
+    function onEnabled() {
+      setPushState("on");
+    }
+
+    void syncStatus();
+    window.addEventListener("skedora-push-enabled", onEnabled);
+
+    return () => {
+      cancelled = true;
+      window.removeEventListener("skedora-push-enabled", onEnabled);
+    };
+  }, []);
+
+  // Direct toggle on/off
+  async function handleToggle() {
+    if (working) return;
+    setWorking(true);
+
     try {
-      setLoading(true);
-
-      // 1. Check browser support
-      if (
-        !("serviceWorker" in navigator) ||
-        !("PushManager" in window) ||
-        !("Notification" in window)
-      ) {
-        throw new Error("Push notifications are not supported.");
+      if (!isPushSupported()) {
+        alert("This browser does not support Web Push notifications.");
+        setWorking(false);
+        return;
       }
 
-      // 2. Request permission
-      const permission = await Notification.requestPermission();
+      // If currently ON -> Turn it OFF
+      if (pushState === "on") {
+        const registration = await navigator.serviceWorker.ready;
+        const subscription = await registration.pushManager.getSubscription();
 
-      if (permission !== "granted") {
-        throw new Error("Notification permission was not granted.");
-      }
+        if (subscription) {
+          // Delete from database
+          await fetch("/api/push/subscribe", {
+            method: "DELETE",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ endpoint: subscription.endpoint }),
+          });
 
-      // 3. Get active service worker
-      const registration = await navigator.serviceWorker.ready;
-
-      // 4. Get existing subscription, if any
-      let subscription = await registration.pushManager.getSubscription();
-
-      // 5. Create subscription if one doesn't exist
-      if (!subscription) {
-        const publicKey = process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY;
-
-        if (!publicKey) {
-          throw new Error("VAPID public key is missing.");
+          // Unsubscribe locally
+          await subscription.unsubscribe();
+        } else {
+          await fetch("/api/push/subscribe", { method: "DELETE" });
         }
 
-        subscription = await registration.pushManager.subscribe({
-          userVisibleOnly: true,
-          applicationServerKey: urlBase64ToUint8Array(
-            publicKey,
-          ) as BufferSource,
-        });
+        setPushState("off");
+      } else {
+        // If currently OFF or not granted -> Show browser notification window & turn ON
+        const result = await registerPushInDb();
+
+        if (!result.success) {
+          if (result.permission === "denied") {
+            setPushState("denied");
+            alert(
+              "Notifications are blocked in your browser settings. Please allow notifications for this site to receive reminders."
+            );
+          } else {
+            setPushState("off");
+            if (result.error) alert(result.error);
+          }
+          setWorking(false);
+          return;
+        }
+
+        setPushState("on");
+
+        // Fire browser notification window
+        try {
+          const registration = await navigator.serviceWorker.ready;
+          registration.showNotification("Skedora Reminders Active", {
+            body: "You will receive automated alerts at your work deadline and cutoff time.",
+            icon: "/favicon.ico",
+          });
+        } catch {
+          // Fallback
+        }
       }
-
-      const response = await fetch("/api/push/subscribe", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify(subscription.toJSON()),
-      });
-
-      if (!response.ok) {
-        const result = await response.json();
-        throw new Error(result.error || "Failed to save subscription");
-      }
-
-      console.log("Push subscription saved successfully!");
-      alert("Skedora notifications enabled!");
-    } catch (error) {
-      console.error("Notification error:", error);
-
-      alert(error instanceof Error ? error.message : "Something went wrong.");
+    } catch (err) {
+      console.error("Toggle notification error:", err);
     } finally {
-      setLoading(false);
+      setWorking(false);
     }
   }
 
+  const isOn = pushState === "on";
+
   return (
-    <button onClick={handleEnableNotifications} disabled={loading}>
-      {loading ? "Enabling..." : "Enable Notifications"}
+    <button
+      type="button"
+      onClick={handleToggle}
+      disabled={working || pushState === "unsupported"}
+      aria-label={isOn ? "Turn off deadline reminders" : "Turn on deadline reminders"}
+      title={
+        pushState === "unsupported"
+          ? "Browser does not support notifications"
+          : pushState === "denied"
+            ? "Notifications blocked in browser settings (Click to check)"
+            : isOn
+              ? "Reminders are ON (Click to turn OFF)"
+              : "Reminders are OFF (Click to turn ON)"
+      }
+      className={`inline-flex min-h-9 items-center gap-2 rounded-xl px-3 py-1.5 text-xs font-semibold transition cursor-pointer ${
+        isOn
+          ? "bg-emerald-50 text-emerald-700 ring-1 ring-emerald-200 hover:bg-emerald-100"
+          : "bg-white text-slate-700 ring-1 ring-slate-200 hover:bg-indigo-50 hover:text-indigo-700 hover:ring-indigo-200"
+      } disabled:opacity-60 disabled:cursor-not-allowed`}
+    >
+      {working ? (
+        <Loader2 className="h-3.5 w-3.5 animate-spin text-indigo-600" />
+      ) : isOn ? (
+        <BellRing className="h-3.5 w-3.5 text-emerald-600 animate-soft-pulse" />
+      ) : (
+        <Bell className="h-3.5 w-3.5 text-slate-500" />
+      )}
+      <span className="hidden sm:inline">
+        {working ? "Updating..." : isOn ? "Reminders On" : "Enable Reminders"}
+      </span>
     </button>
   );
 }

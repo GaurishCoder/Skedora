@@ -7,8 +7,6 @@ import {
   type TaskReminderJobData,
 } from "@/lib/queue/task-reminder-queue";
 
-console.log("[Worker Init] Starting Skedora Task Reminder Worker...");
-
 const workerRedis = createRedisConnection("skedora-reminder-worker");
 
 export async function processReminderJob(job: Job<TaskReminderJobData>) {
@@ -81,17 +79,11 @@ export async function processReminderJob(job: Job<TaskReminderJobData>) {
     url: "/dashboard",
   };
 
-  console.log(
-    `[Worker] Sending ${reminderType} push notification for task ${task.id}`
-  );
-
   // 6. Send browser push notification
   const result = await sendPushNotification(
     task.userId,
     notificationPayload
   );
-
-  console.log("[Worker] Push result:", result);
 
   // 7. Handle delivery results
   if (result.total === 0) {
@@ -131,20 +123,6 @@ export const reminderWorker = new Worker<TaskReminderJobData>(
   }
 );
 
-reminderWorker.on("ready", () => {
-  console.log(`[Worker Ready] Listening for reminder jobs on queue: "${TASK_REMINDERS_QUEUE_NAME}"`);
-});
-
-reminderWorker.on("active", (job) => {
-  console.log(`[Worker Active] Started processing job ${job.id} for task ${job.data.taskId}`);
-});
-
-reminderWorker.on("completed", (job, returnvalue) => {
-  console.log(
-    `[Worker Completed] Finished job ${job.id} for task ${job.data.taskId} (${job.data.reminderType}). Status: ${returnvalue?.status}`
-  );
-});
-
 reminderWorker.on("failed", (job, err) => {
   console.error(
     `[Worker Failed] Job ${job?.id} failed for task ${job?.data.taskId}. Attempt ${(job?.attemptsMade ?? 0)
@@ -158,16 +136,14 @@ reminderWorker.on("error", (err) => {
 
 // Graceful shutdown handlers
 let isShuttingDown = false;
-async function shutdown(signal: string) {
+async function shutdown() {
   if (isShuttingDown) return;
   isShuttingDown = true;
 
-  console.log(`\n[Worker Shutdown] Received ${signal}. Closing worker gracefully...`);
   try {
     await reminderWorker.close();
     await workerRedis.quit();
     await prisma.$disconnect();
-    console.log("[Worker Shutdown] Clean shutdown complete.");
     process.exit(0);
   } catch (error) {
     console.error("[Worker Shutdown] Error during shutdown:", error);
@@ -175,5 +151,9 @@ async function shutdown(signal: string) {
   }
 }
 
-process.on("SIGINT", () => shutdown("SIGINT"));
-process.on("SIGTERM", () => shutdown("SIGTERM"));
+process.on("SIGINT", () => {
+  void shutdown();
+});
+process.on("SIGTERM", () => {
+  void shutdown();
+});

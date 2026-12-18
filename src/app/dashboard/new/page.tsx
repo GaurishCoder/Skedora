@@ -1,7 +1,13 @@
+import type { Metadata } from "next";
 import Link from "next/link";
 import { redirect } from "next/navigation";
+import { ArrowLeft } from "lucide-react";
 import { getCurrentUserFromCookie } from "@/lib/auth";
 import { TaskForm } from "../task-form";
+
+export const metadata: Metadata = {
+  title: "Add Task",
+};
 
 export default async function NewTaskPage() {
   const session = await getCurrentUserFromCookie();
@@ -11,17 +17,28 @@ export default async function NewTaskPage() {
   }
 
   return (
-    <main className="mx-auto min-h-screen max-w-3xl px-6 py-16">
-      <Link href="/dashboard" className="text-sm font-medium text-stone-600 hover:text-stone-900">
-        Back to tasks
+    <div className="mx-auto max-w-xl lg:max-w-3xl">
+      {/* Back link */}
+      <Link
+        href="/dashboard"
+        className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-500 hover:text-indigo-600 transition"
+      >
+        <ArrowLeft className="h-3.5 w-3.5" />
+        <span>Back to Tasks</span>
       </Link>
-      <h1 className="mt-4 text-4xl font-semibold text-stone-900">Add a task</h1>
-      <p className="mt-2 text-stone-600">
-        Set a work deadline for when you plan to finish, and a task deadline for the final due date.
-      </p>
-      <section className="mt-8 rounded-3xl border border-stone-200 bg-white p-6">
+
+      <div className="mt-3 mb-6">
+        <h1 className="font-heading text-2xl sm:text-3xl font-extrabold tracking-tight text-slate-900">
+          Add New Task
+        </h1>
+        <p className="mt-1 text-xs sm:text-sm text-slate-500">
+          Set your finish target and final cutoff deadline.
+        </p>
+      </div>
+
+      <section className="rounded-2xl border border-slate-200/90 bg-white p-6 sm:p-8 lg:p-10 shadow-xs">
         <TaskForm />
       </section>
-    </main>
+    </div>
   );
 }

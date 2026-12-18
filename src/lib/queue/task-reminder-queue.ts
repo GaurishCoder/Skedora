@@ -85,7 +85,6 @@ async function scheduleSingleReminder(
 
   const now = Date.now();
   const delay = dateObj.getTime() - now;
-  console.log("delay:",delay);
 
   if (delay <= 0) {
     console.info(
